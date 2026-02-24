@@ -32,79 +32,101 @@ func main() {
 	}
 
 	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
-	resp, err := client.Chat.Completions.New(context.Background(),
-		openai.ChatCompletionNewParams{
-			Model: "anthropic/claude-haiku-4.5",
-			Messages: []openai.ChatCompletionMessageParamUnion{
-				{
-					OfUser: &openai.ChatCompletionUserMessageParam{
-						Content: openai.ChatCompletionUserMessageParamContentUnion{
-							OfString: openai.String(prompt),
-						},
-					},
+
+	// Initialize conversation with the user's prompt
+	messages := []openai.ChatCompletionMessageParamUnion{
+		{
+			OfUser: &openai.ChatCompletionUserMessageParam{
+				Content: openai.ChatCompletionUserMessageParamContentUnion{
+					OfString: openai.String(prompt),
 				},
 			},
-			Tools: []openai.ChatCompletionToolUnionParam{
-				openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
-					Name: "Read",
-					Parameters: shared.FunctionParameters{
-						"type": "object",
-						"properties": map[string]interface{}{
-							"file_path": map[string]interface{}{
-								"type":        "string",
-								"description": "The path to the file to read",
-							},
-						},
-						"required": []string{"file_path"},
-					},
-				}),
-			},
 		},
-	)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
-	if len(resp.Choices) == 0 {
-		panic("No choices in response")
 	}
 
 	// You can use print statements as follows for debugging, they'll be visible when running tests.
 	fmt.Fprintln(os.Stderr, "Logs from your program will appear here!")
 
-	// Check if there are tool calls in the response
-	message := resp.Choices[0].Message
-	if len(message.ToolCalls) > 0 {
-		// Handle the first tool call
-		toolCall := message.ToolCalls[0]
-
-		if toolCall.Function.Name == "Read" {
-			// Parse the arguments to get the file path
-			var args map[string]interface{}
-			err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "error parsing arguments: %v\n", err)
-				os.Exit(1)
-			}
-
-			filePath, ok := args["file_path"].(string)
-			if !ok {
-				fmt.Fprintf(os.Stderr, "file_path argument not found or not a string\n")
-				os.Exit(1)
-			}
-
-			// Read the file
-			content, err := os.ReadFile(filePath)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "error reading file: %v\n", err)
-				os.Exit(1)
-			}
-
-			// Output the file contents
-			fmt.Print(string(content))
+	// Agent loop: continue until the model responds without tool calls
+	for {
+		resp, err := client.Chat.Completions.New(context.Background(),
+			openai.ChatCompletionNewParams{
+				Model:    "anthropic/claude-haiku-4.5",
+				Messages: messages,
+				Tools: []openai.ChatCompletionToolUnionParam{
+					openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
+						Name: "Read",
+						Parameters: shared.FunctionParameters{
+							"type": "object",
+							"properties": map[string]interface{}{
+								"file_path": map[string]interface{}{
+									"type":        "string",
+									"description": "The path to the file to read",
+								},
+							},
+							"required": []string{"file_path"},
+						},
+					}),
+				},
+			},
+		)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
 		}
-	} else {
-		// No tool calls, output the message content
-		fmt.Print(message.Content)
+		if len(resp.Choices) == 0 {
+			panic("No choices in response")
+		}
+
+		// Get the assistant's response message
+		assistantMessage := resp.Choices[0].Message
+
+		// Add the assistant's response to the conversation
+		messages = append(messages, openai.ChatCompletionMessageParamUnion{
+			OfAssistant: &openai.ChatCompletionAssistantMessageParam{
+				Content: openai.ChatCompletionAssistantMessageParamContentUnion{OfString: openai.String(assistantMessage.Content)},
+			},
+		})
+
+		// Check if there are tool calls to execute
+		if len(assistantMessage.ToolCalls) == 0 {
+			// No tool calls, we're done - print the final message
+			fmt.Print(assistantMessage.Content)
+			break
+		}
+
+		// Execute each tool call
+		for _, toolCall := range assistantMessage.ToolCalls {
+			if toolCall.Function.Name == "Read" {
+				// Parse the arguments to get the file path
+				var args map[string]interface{}
+				err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "error parsing arguments: %v\n", err)
+					os.Exit(1)
+				}
+
+				filePath, ok := args["file_path"].(string)
+				if !ok {
+					fmt.Fprintf(os.Stderr, "file_path argument not found or not a string\n")
+					os.Exit(1)
+				}
+
+				// Read the file
+				content, err := os.ReadFile(filePath)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "error reading file: %v\n", err)
+					os.Exit(1)
+				}
+
+				// Add the tool result to the conversation
+				messages = append(messages, openai.ChatCompletionMessageParamUnion{
+					OfTool: &openai.ChatCompletionToolMessageParam{
+						Content:    openai.ChatCompletionToolMessageParamContentUnion{OfString: openai.String(string(content))},
+						ToolCallID: toolCall.ID,
+					},
+				})
+			}
+		}
 	}
 }
