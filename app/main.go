@@ -81,10 +81,26 @@ func main() {
 		// Get the assistant's response message
 		assistantMessage := resp.Choices[0].Message
 
+		// Reconstruct tool calls as parameters
+		var toolCallParams []openai.ChatCompletionMessageToolCallUnionParam
+		for _, tc := range assistantMessage.ToolCalls {
+			toolCallParams = append(toolCallParams, openai.ChatCompletionMessageToolCallUnionParam{
+				OfFunction: &openai.ChatCompletionMessageFunctionToolCallParam{
+					ID:   tc.ID,
+					Type: "function",
+					Function: openai.ChatCompletionMessageFunctionToolCallFunctionParam{
+						Name:      tc.Function.Name,
+						Arguments: tc.Function.Arguments,
+					},
+				},
+			})
+		}
+
 		// Add the assistant's response to the conversation
 		messages = append(messages, openai.ChatCompletionMessageParamUnion{
 			OfAssistant: &openai.ChatCompletionAssistantMessageParam{
-				Content: openai.ChatCompletionAssistantMessageParamContentUnion{OfString: openai.String(assistantMessage.Content)},
+				Content:   openai.ChatCompletionAssistantMessageParamContentUnion{OfString: openai.String(assistantMessage.Content)},
+				ToolCalls: toolCallParams,
 			},
 		})
 
