@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -71,6 +72,39 @@ func main() {
 	// You can use print statements as follows for debugging, they'll be visible when running tests.
 	fmt.Fprintln(os.Stderr, "Logs from your program will appear here!")
 
-	// TODO: Uncomment the line below to pass the first stage
-	fmt.Print(resp.Choices[0].Message.Content)
+	// Check if there are tool calls in the response
+	message := resp.Choices[0].Message
+	if len(message.ToolCalls) > 0 {
+		// Handle the first tool call
+		toolCall := message.ToolCalls[0]
+
+		if toolCall.Function.Name == "Read" {
+			// Parse the arguments to get the file path
+			var args map[string]interface{}
+			err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error parsing arguments: %v\n", err)
+				os.Exit(1)
+			}
+
+			filePath, ok := args["file_path"].(string)
+			if !ok {
+				fmt.Fprintf(os.Stderr, "file_path argument not found or not a string\n")
+				os.Exit(1)
+			}
+
+			// Read the file
+			content, err := os.ReadFile(filePath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "error reading file: %v\n", err)
+				os.Exit(1)
+			}
+
+			// Output the file contents
+			fmt.Print(string(content))
+		}
+	} else {
+		// No tool calls, output the message content
+		fmt.Print(message.Content)
+	}
 }
