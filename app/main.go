@@ -67,6 +67,23 @@ func main() {
 							"required": []string{"file_path"},
 						},
 					}),
+					openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
+						Name: "Write",
+						Parameters: shared.FunctionParameters{
+							"type": "object",
+							"properties": map[string]interface{}{
+								"file_path": map[string]interface{}{
+									"type":        "string",
+									"description": "The path of the file to write to",
+								},
+								"content": map[string]interface{}{
+									"type":        "string",
+									"description": "The content to write to the file",
+								},
+							},
+							"required": []string{"file_path", "content"},
+						},
+					}),
 				},
 			},
 		)
@@ -139,6 +156,41 @@ func main() {
 				messages = append(messages, openai.ChatCompletionMessageParamUnion{
 					OfTool: &openai.ChatCompletionToolMessageParam{
 						Content:    openai.ChatCompletionToolMessageParamContentUnion{OfString: openai.String(string(content))},
+						ToolCallID: toolCall.ID,
+					},
+				})
+			} else if toolCall.Function.Name == "Write" {
+				// Parse the arguments to get file path and content
+				var args map[string]interface{}
+				err := json.Unmarshal([]byte(toolCall.Function.Arguments), &args)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "error parsing arguments: %v\n", err)
+					os.Exit(1)
+				}
+
+				filePath, ok := args["file_path"].(string)
+				if !ok {
+					fmt.Fprintf(os.Stderr, "file_path argument not found or not a string\n")
+					os.Exit(1)
+				}
+
+				content, ok := args["content"].(string)
+				if !ok {
+					fmt.Fprintf(os.Stderr, "content argument not found or not a string\n")
+					os.Exit(1)
+				}
+
+				// Write the file
+				err = os.WriteFile(filePath, []byte(content), 0644)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "error writing file: %v\n", err)
+					os.Exit(1)
+				}
+
+				// Add the tool result to the conversation
+				messages = append(messages, openai.ChatCompletionMessageParamUnion{
+					OfTool: &openai.ChatCompletionToolMessageParam{
+						Content:    openai.ChatCompletionToolMessageParamContentUnion{OfString: openai.String("File written successfully")},
 						ToolCallID: toolCall.ID,
 					},
 				})
